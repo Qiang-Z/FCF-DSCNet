@@ -1,10 +1,6 @@
 # Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback
 
-Official core implementation of **Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback** (*Signal, Image and Video Processing*, submitted).
-
-**Authors:** Qiang Zhou<sup>1,2</sup>, Yi Feng<sup>2</sup>, Zhiming Chen<sup>2</sup>, Junqing Le<sup>1*</sup>, Xiaofeng Liao<sup>1*</sup>  
-<sup>1</sup>College of Computer Science, Chongqing University &nbsp;|&nbsp; <sup>2</sup>SimpleCredit Micro-Lending Company Ltd  
-<sup>*</sup>Corresponding authors: `junqingle@cqu.edu.cn`, `xfliao@cqu.edu.cn`
+Official core implementation of **Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback**.
 
 ---
 
@@ -149,17 +145,7 @@ with torch.no_grad():
 
 ## Citation
 
-If you find this work useful in your research, please cite:
-
-```bibtex
-@article{zhou2026fcf,
-  author  = {Zhou, Qiang and Feng, Yi and Chen, Zhiming and Le, Junqing and Liao, Xiaofeng},
-  title   = {Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback},
-  journal = {Signal, Image and Video Processing},
-  year    = {2026},
-  note    = {Submitted}
-}
-```
+Citation details will be updated upon publication.
 
 ---
 
