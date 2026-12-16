@@ -1,106 +1,168 @@
-# Fine-Scale Connectivity Feedback for Curvilinear Segmentation
+# Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback
 
-本项目提供论文 **Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback** 中方法的核心代码。模型将 Fine-Scale Connectivity Feedback（FCF）模块接入 DSCNet，在裂缝、道路、血管等细长结构的二分类分割中，利用细尺度路径证据辅助瓶颈特征聚合。
+Official core implementation of **Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback** (*Signal, Image and Video Processing*, submitted).
 
-论文中的 **Ours** 对应代码入口 `create_model('dscnet_fc_v2', seed=2027)`；`fine_curve_v2` 是本项目的实验标识，并不是 DSCNet 官方的 v2 版本。
+**Authors:** Qiang Zhou<sup>1,2</sup>, Yi Feng<sup>2</sup>, Zhiming Chen<sup>2</sup>, Junqing Le<sup>1*</sup>, Xiaofeng Liao<sup>1*</sup>  
+<sup>1</sup>College of Computer Science, Chongqing University &nbsp;|&nbsp; <sup>2</sup>SimpleCredit Micro-Lending Company Ltd  
+<sup>*</sup>Corresponding authors: `junqingle@cqu.edu.cn`, `xfliao@cqu.edu.cn`
 
-## 论文简介
+---
 
-裂缝、道路和血管通常具有细长、弯曲或分叉的形状。图像中低对比度、背景纹理和局部断裂会使这类结构难以准确分割。DSCNet 的动态蛇形卷积可以沿结构调整采样位置，但邻近特征之间是否存在连续的前景证据，仍需要进一步判断。
+## Overview
 
-本文在 DSCNet 的编码器与解码器之间引入 FCF：利用浅层细尺度特征检查邻近位置之间的路径，再依据双向连接预测聚合特征，并通过占据和中心线估计控制反馈强度。结构监督由训练标注生成；推理时模型只接收图像。
+Segmenting thin curvilinear structures such as pavement cracks, aerial roads, and retinal vessels is challenging because low contrast and background clutter easily induce topological breaks and spurious bridges. Existing shape-adaptive convolutions learn *where* to sample features along tubular trajectories, yet repeated downsampling blurs narrow corridors at the network bottleneck, leaving unresolved *how* neighboring features should interact without bridging across background clutter.
 
-## 网络架构
+We propose **Fine-Scale Connectivity Feedback (FCF)**, a lightweight bottleneck module that complements adaptive sampling with corridor-verified feature aggregation:
+- **Fine-Scale Path Evidence:** Samples shallow $H/4$ features at 9 evenly spaced points along 16 fixed short paths ($r \in \{1, 2\}$ across 8 grid directions) between bottleneck neighbors.
+- **Reciprocal Connectivity Aggregation:** Fuses bidirectional corridor scores $(p_{ij}, p_{ji})$ via a stabilized geometric mean $g_{ij} = m_{ij}\sqrt{p_{ij}p_{ji}+\epsilon}$ so context propagation occurs only across mutually verified foreground corridors.
+- **Quality-Gated Identity Residual Update:** Applies a single identity-initialized residual update $X' = X + \alpha Q\,\rho([V, C])$ modulated by an occupancy–centerline gate $Q = \beta + (1-\beta)os$.
+- **Training-Only Structural Supervision:** All auxiliary heads (corridor, occupancy, centerline, and junction) are supervised solely during training by targets derived automatically from binary masks, keeping inference strictly image-only with zero extra annotations or iterative routing.
 
-![FCF 与 DSCNet 的整体架构](assets/Fig1_optimized.png)
+In the code, **Ours** (DSCNet + FCF) corresponds to `create_model('dscnet_fc_v2', seed=2027)`.
 
-*整体框架：上方为 DSCNet 编码器—解码器；下方依次展示细尺度路径证据、双向连接聚合和质量门控更新。右侧结构监督仅用于训练。原始矢量图见 [Fig1_optimized.pdf](assets/Fig1_optimized.pdf)。*
+---
 
-图中各部分对应以下计算过程：
+## Architecture
 
-1. DSCNet 编码器生成浅层特征和瓶颈特征。FCF 将浅层特征投影到较细的证据图。
-2. 对每个瓶颈位置，在八个方向、两个网格半径上构造 16 条**固定候选路径**，每条路径采样 9 个点，并结合端点特征预测连接分数。
-3. 结合两个方向的连接分数，生成相互一致的邻域权重，聚合附近特征。
-4. 占据和中心线预测共同控制残差更新。训练时结合分割损失以及路径、占据、中心线和交叉点辅助监督；交叉点预测不参与质量门控。
+![Architecture of DSCNet + FCF](assets/Fig1.png)
 
-FCF 的路径是固定直线路径，DSCNet 主干的蛇形采样才是可变形采样。FCF 在推理时只使用图像，不使用标注，也不保证预测结果全局连通。
+*Overall architecture of Ours (DSCNet + FCF). High-resolution vector PDF: [assets/Fig1.pdf](assets/Fig1.pdf).*
 
-## 论文中的主要结果
+---
 
-下表摘自论文核心比较：所有数值为 80 轮训练、三次运行的逐图平均 IoU（%）的均值 ± 样本标准差。Ours 指 DSCNet 与 FCF 的完整组合。
+## Main Results
 
-| 数据集 | DSCNet | Ours |
-| --- | ---: | ---: |
-| CFD | 57.592 ± 0.798 | 58.300 ± 0.302 |
-| Crack500 | 55.435 ± 0.709 | 55.932 ± 0.449 |
-| DeepCrack | 72.800 ± 1.710 | 73.139 ± 1.494 |
-| DRIVE（内部划分） | 66.362 ± 0.192 | 66.968 ± 0.172 |
-| MASS Roads | 64.100 ± 0.254 | 64.451 ± 0.263 |
+All models are trained for 80 epochs from random initialization under a unified recipe and evaluated at native resolution via $512\times512$ sliding windows (stride 384, threshold 0.5).
 
-这项比较反映特征反馈与结构监督的联合效果，不能单独归因于其中某一个组件。DRIVE 使用内部留出划分；这些测试集在先前探索中曾被反复使用。更多指标、对比方法及实验限制请参见论文及补充材料。
+### 1. Backbone Comparison vs. DSCNet (Three-Run Mean ± SD, 1,476 Held-Out Images)
 
-## 文件说明
+| Dataset ($N$) | Method | IoU (%) | Dice (%) | clDice (%) | Precision (%) | Recall (%) | Win (%) | Wilcoxon $p_{\text{IoU}}$ / $p_{\text{clDice}}$ |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| CFD (46) | DSCNet | 57.592 ± 0.798 | 72.743 ± 0.630 | 86.843 ± 0.743 | 65.152 ± 1.337 | 83.954 ± 1.174 | — | — |
+| | **Ours** | **58.300** ± 0.302 | **73.314** ± 0.262 | **87.863** ± 0.455 | **65.719** ± 0.261 | **84.579** ± 0.493 | 73.9 | `2.0e-4` / `5.1e-5` |
+| Crack500 (1,124) | DSCNet | 55.435 ± 0.709 | 69.736 ± 0.631 | 78.409 ± 0.617 | 67.684 ± 2.641 | **77.212** ± 2.623 | — | — |
+| | **Ours** | **55.932** ± 0.449 | **70.123** ± 0.374 | **78.599** ± 0.447 | **68.545** ± 1.356 | 76.813 ± 1.965 | 53.2 | `1.3e-3` / `0.742` |
+| DeepCrack (237) | DSCNet | 72.800 ± 1.710 | 83.191 ± 1.387 | 88.951 ± 0.653 | 88.588 ± 1.964 | **81.383** ± 3.294 | — | — |
+| | **Ours** | **73.139** ± 1.494 | **83.393** ± 1.156 | **89.292** ± 0.575 | **90.368** ± 0.946 | 80.041 ± 2.129 | 55.7 | `0.263` / `0.011` |
+| DRIVE (5-fold, 20) | DSCNet | 66.362 ± 0.192 | 79.596 ± 0.127 | 79.660 ± 0.236 | 80.438 ± 0.195 | 79.626 ± 0.474 | — | — |
+| | **Ours** | **66.968** ± 0.172 | **80.052** ± 0.136 | **80.577** ± 0.351 | **80.495** ± 0.479 | **80.560** ± 0.653 | 90.0 | `6.3e-5` / `8.2e-5` |
+| MASS Roads (49) | DSCNet | 64.100 ± 0.254 | 77.858 ± 0.183 | 87.476 ± 0.361 | 77.236 ± 1.337 | **78.887** ± 1.606 | — | — |
+| | **Ours** | **64.451** ± 0.263 | **78.146** ± 0.204 | **87.732** ± 0.116 | **77.976** ± 1.012 | 78.612 ± 0.859 | 61.2 | `0.064` / `0.318` |
+| **Pooled (1,476)** | **13/15 paired run wins** | **+0.474 pp** | — | **+0.252 pp** | — | — | **55.0** | **`2.1e-5` / `0.030`** |
+
+### 2. Architecture Comparison Under the Unified Protocol (IoU %)
+
+| Method | Params (M) | CFD | DeepCrack | Crack500 | MASS Roads | DRIVE | 5-Dataset Mean |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| U-Net / R34 | 24.44 | 50.412 | 67.707 | 50.373 | 61.138 | 58.494 | 57.625 |
+| U-Net++ / R34 | 26.08 | 52.207 | 68.489 | 51.513 | 58.459 | 63.060 | 58.746 |
+| DeepLabv3+ / R34 (GN) | 22.44 | 49.018 | 67.324 | 52.777 | 60.477 | 56.696 | 57.258 |
+| SegFormer-B0 | 3.71 | 50.625 | 71.293 | 54.399 | 60.750 | 59.333 | 59.280 |
+| SCSegamba | 3.05 | 47.603 | 69.016 | 54.102 | 61.382 | 60.401 | 58.501 |
+| MixerCSeg | 2.51 | 51.354 | 69.468 | 55.316 | 59.065 | 58.066 | 58.654 |
+| DCCM-Net | 26.04 | 57.140 | 69.918 | 54.510 | 63.251 | 66.077 | 62.179 |
+| DBCNet | 50.57 | 51.662 | **74.486** | 55.336 | 63.225 | 65.716 | 62.085 |
+| UltraFastCrackSeg | 0.47 | 54.530 | 72.165 | 55.386 | 61.450 | 59.201 | 60.546 |
+| DSCNet | 2.10 | 58.166 | 70.861 | 55.140 | **64.232** | 66.150 | 62.910 |
+| **Ours (DSCNet + FCF)** | **2.19** | **58.345** | 71.433 | **55.721** | 64.188 | **66.802** | **63.298** |
+
+### 3. Controlled Component-Removal Ablation (2.19 M Parameters)
+
+| Variant | DeepCrack IoU | DeepCrack Dice | DeepCrack clDice | CFD IoU (3 runs) | CFD Dice (3 runs) | CFD clDice (3 runs) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| w/o quality gate | 71.706 | 82.417 | 88.271 | 54.447 ± 0.637 | 69.403 ± 0.511 | 85.258 ± 0.511 |
+| w/o reciprocal weighting | 72.772 | 83.203 | 88.963 | 54.598 ± 0.637 | 69.485 ± 0.573 | 84.739 ± 0.960 |
+| w/o structural targets | 73.040 | 83.497 | 88.921 | 53.916 ± 0.571 | 68.988 ± 0.423 | 84.514 ± 0.440 |
+| w/o path evidence | 73.481 | 83.897 | 89.494 | **55.271** ± 0.557 | **69.989** ± 0.485 | **85.563** ± 0.455 |
+| **Ours (full FCF)** | **73.659** | **83.973** | **89.732** | 54.776 ± 0.897 | 69.681 ± 0.812 | 85.463 ± 0.844 |
+
+### 4. Plug-and-Play Generality on ResNet34 U-Net & Unified L4 Efficiency
+
+| Backbone / Dataset | Method | IoU (%) | Dice (%) | clDice (%) | Params (M) | GFLOPs | ms / tile (L4) | FPS | Mem (MB) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| CFD (3 runs) | U-Net / R34 | 47.456 ± 2.185 | 61.994 ± 1.747 | 76.184 ± 0.416 | 24.44 | 62.80 | 6.95 | 143.8 | 224.3 |
+| | **U-Net / R34 + FCF** | **50.047** ± 0.735 (**+2.59 pp**) | **64.833** ± 1.061 | **79.242** ± 1.599 (**+3.06 pp**) | 24.53 (+0.37%) | 63.70 (+1.43%) | 14.09 | 71.0 | 320.7 |
+| DRIVE (5-fold) | U-Net / R34 | 60.389 | 74.735 | 72.943 | — | — | — | — | — |
+| | **U-Net / R34 + FCF** | **63.870** (**+3.48 pp**, $p=0.017$) | **77.582** | **76.622** (**+3.68 pp**, $p=0.0012$) | — | — | — | — | — |
+| DSCNet Backbone | DSCNet | — | — | — | 2.10 | 80.40 | 64.07 | 15.6 | 797.0 |
+| | **Ours (DSCNet + FCF)** | — | — | — | 2.19 (+4.31%) | 81.28 (+1.09%) | 69.97 | 14.3 | 807.0 (+1.25%) |
+
+*Benchmarked on a single NVIDIA L4 GPU at $1 \times 3 \times 512 \times 512$ (FP32, 60 timed passes after 15 warmup iterations).*
+
+---
+
+## Repository Structure
 
 ```text
 .
-├── models.py                         # DSCNet 接入 FCF、模型与损失入口
-├── example_smoke_test.py             # 随机输入的前向和反向运行检查
-├── assets/                           # 论文架构图（GitHub 展示版与原始 PDF）
+├── models.py                         # DSCNet + FCF integration, model factory, and Objective
+├── example_smoke_test.py             # Synthetic forward/backward sanity check
+├── assets/                           # Paper architecture figure (Fig1.png & vector Fig1.pdf)
 ├── requirements.txt
-├── source_hashes.json                # 归档核心源码 SHA-256
+├── source_hashes.json                # SHA-256 verification of archived core modules
 ├── snapshot/backend/cracklab/
-│   ├── modules/verified_v3.py        # FCF 主体；选择 fine_curve_v2 分支
-│   ├── modules/verified.py           # 边界平移等共享函数
-│   ├── modules/common.py             # 共享张量操作
-│   ├── objective_v2.py               # 分割和结构监督损失
-│   ├── corridor_targets.py           # 从训练标注构造结构目标
-│   ├── losses.py                     # BCE、Dice 和共享损失
-│   └── metrics.py                    # 原训练代码所用骨架化函数
-└── vendor/dscnet_source/             # 实验使用的 DSCNet 主干及其 MIT 许可
+│   ├── modules/verified_v3.py        # FCF module (FineVerifiedRouting, fine_curve_v2 mode)
+│   ├── modules/verified.py           # Shared boundary-shift utilities
+│   ├── modules/common.py             # Shared tensor operations
+│   ├── objective_v2.py               # Segmentation + structural supervision loss
+│   ├── corridor_targets.py           # Mask-derived corridor, occupancy, centerline, and junction targets
+│   ├── losses.py                     # Pixelwise BCE and soft-Dice losses
+│   └── metrics.py                    # Thinning utility used in training target construction
+└── vendor/dscnet_source/             # DSCNet backbone and upstream MIT license
 ```
 
-为保持与归档实验一致，这些核心文件原样保留。共享源码中可能包含其他历史分支；本文方法只使用 `dscnet_fc_v2` / `fine_curve_v2` 分支。`metrics.py` 是目标构造使用的归档训练实现，不是论文完整测试评估器。
+---
 
-## 安装
+## Installation & Quick Start
 
-需要 Python 3.10 或更高版本。建议新建虚拟环境，并先按照 [PyTorch 安装说明](https://pytorch.org/get-started/locally/)安装适合本机 CPU 或 CUDA 的 PyTorch，再安装其他依赖：
+Requires Python ≥ 3.10. Install PyTorch matching your CUDA/CPU environment from [pytorch.org](https://pytorch.org/get-started/locally/), then install the remaining dependencies and run the smoke test:
 
 ```bash
 python -m pip install -r requirements.txt
 python example_smoke_test.py
 ```
 
-示例会打印输出形状、损失项以及 `Forward and backward: OK`。它使用随机生成的 32×32 输入，仅检查代码执行，不代表分割精度或训练结果。
-
-本包已在 CPU 环境下使用 Python 3.11.15、PyTorch 2.12.1、NumPy 2.4.6、SciPy 1.17.1 和 einops 0.8.1 完成该检查；这些是验证环境，不是论文实验环境的完整锁定清单。
-
-## 最小使用示例
+### Minimal Usage Example
 
 ```python
 import torch
 from models import create_model, Objective
 
+# Instantiate Ours (DSCNet + FCF)
 model = create_model('dscnet_fc_v2', seed=2027)
-image = torch.randn(1, 3, 64, 64)       # NCHW，RGB，浮点数
-mask = torch.zeros(1, 1, 64, 64)        # N1HW，二值训练标签
+image = torch.randn(1, 3, 64, 64)       # NCHW RGB tensor (H, W divisible by 8)
+mask = torch.zeros(1, 1, 64, 64)        # N1HW binary training mask
 
+# Training step (with mask-derived structural supervision)
 logits, aux = model(image, return_aux=True)
 loss, terms = Objective('dscnet_fc_v2')(logits, aux, mask)
 loss.backward()
 
+# Image-only inference (no masks, skeletons, or iterative routing)
 model.eval()
 with torch.no_grad():
     logits = model(image)
-    probability = torch.sigmoid(logits)
-    prediction = probability >= 0.5
+    prediction = (torch.sigmoid(logits) >= 0.5)
 ```
 
-示例创建的是**随机初始化模型**。实际推理需要自己加载与本架构匹配的训练权重，并按训练时的方式预处理图片。输出是单通道原始 logits，阈值应根据任务和验证协议确定。为了与网络下采样和训练目标对齐，示例使用长宽为 8 的倍数的图像。
+---
 
-实际训练时需提供自己的数据读取、数据增强、优化器和训练循环。本包仅含方法主代码及运行所需依赖，**不包含**完整实验管线、数据集划分、训练配置、预训练权重或测试脚本，因此不能仅凭此包直接复现论文数值。论文中的实验使用 512 像素输入和指定数据划分、验证集选模及评价协议；实际部署需根据任务处理边界和大图切块。
+## Citation
 
-## 来源与许可
+If you find this work useful in your research, please cite:
 
-FCF 和接入代码来自论文实验的归档快照；文件校验值见 `source_hashes.json`。DSCNet 主干来自 [YaoleiQi/DSCNet](https://github.com/YaoleiQi/DSCNet)，上游提交为 `0e35b2b6ea748a5e8ce7557ea3e580b9951471d6`。主干文件保留于 `vendor/dscnet_source/`，其 MIT 许可见该目录的 `LICENSE`。
+```bibtex
+@article{zhou2026fcf,
+  author  = {Zhou, Qiang and Feng, Yi and Chen, Zhiming and Le, Junqing and Liao, Xiaofeng},
+  title   = {Curvilinear Structure Segmentation with Fine-Scale Connectivity Feedback},
+  journal = {Signal, Image and Video Processing},
+  year    = {2026},
+  note    = {Submitted}
+}
+```
 
-本包尚未为项目原创代码指定开源许可；公开发布前请由著作权人决定许可，并核对论文、代码、数据与权重的发布权限。引用本文时请补充最终发表的论文信息。
+---
+
+## Acknowledgements & License
+
+The DSCNet backbone is adapted from [YaoleiQi/DSCNet](https://github.com/YaoleiQi/DSCNet) (commit `0e35b2b6ea748a5e8ce7557ea3e580b9951471d6`), included under its MIT License in `vendor/dscnet_source/LICENSE`. Core FCF files retain verified provenance hashes in `source_hashes.json`.
